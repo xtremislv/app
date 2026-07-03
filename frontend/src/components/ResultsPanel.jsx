@@ -10,6 +10,19 @@ function confidenceColor(pct) {
   return "bg-amber-500";
 }
 
+// Only allow http/https links to protect against javascript:/data: URLs
+// returned by third-party search providers or LLM output.
+function safeHref(url) {
+  if (!url || typeof url !== "string") return null;
+  try {
+    const u = new URL(url, window.location.origin);
+    if (u.protocol === "http:" || u.protocol === "https:") return u.toString();
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function StatusBadge({ status }) {
   const map = {
     matched_region: { text: "MATCHED · REGION", cls: "text-emerald-400 border-emerald-500/40 bg-emerald-950/30" },
@@ -62,7 +75,7 @@ function ProductsCol({ products }) {
       ) : (
         <ul className="space-y-3">
           {products.map((p, i) => (
-            <li key={i} data-testid={TID.productItem} className="border border-zinc-800 p-3 bg-zinc-950">
+            <li key={`${p.name}-${i}`} data-testid={TID.productItem} className="border border-zinc-800 p-3 bg-zinc-950">
               <div className="flex items-start justify-between gap-2 mb-1">
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-zinc-100 truncate">{p.name}</div>
@@ -74,11 +87,14 @@ function ProductsCol({ products }) {
               <div className="mt-2"><ConfidenceBar value={p.confidence} /></div>
               {p.links?.length > 0 && (
                 <div className="mt-3 space-y-1.5 border-t border-zinc-800 pt-2">
-                  {p.links.slice(0, 4).map((l, li) => (
+                  {p.links.slice(0, 4).map((l, li) => {
+                    const href = safeHref(l.url);
+                    if (!href) return null;
+                    return (
                     <a
-                      key={li}
+                      key={`${l.url}-${li}`}
                       data-testid={TID.productLink}
-                      href={l.url}
+                      href={href}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="flex items-center gap-2 group text-xs hover:bg-zinc-900 p-1"
@@ -90,7 +106,8 @@ function ProductsCol({ products }) {
                       {l.price && <span className="text-cyan-400 font-mono text-[11px]">{l.price}</span>}
                       <ExternalLink className="w-3 h-3 text-zinc-600 group-hover:text-cyan-400" />
                     </a>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
               {p.match_status === "below_threshold" && (
@@ -156,7 +173,7 @@ function RecipeCol({ recipe }) {
           {recipe.tags?.length > 0 && (
             <div className="mt-4 flex flex-wrap gap-1.5">
               {recipe.tags.map((t, k) => (
-                <span key={k} className="text-[9px] font-mono uppercase border border-zinc-800 px-1.5 py-0.5 text-zinc-400">#{t}</span>
+                <span key={`${t}-${k}`} className="text-[9px] font-mono uppercase border border-zinc-800 px-1.5 py-0.5 text-zinc-400">#{t}</span>
               ))}
             </div>
           )}
@@ -187,7 +204,7 @@ function SitesCol({ sites }) {
                 </div>
                 <a
                   data-testid={TID.siteLink}
-                  href={s.url || s.search_url}
+                  href={safeHref(s.url) || safeHref(s.search_url) || "#"}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-cyan-400 hover:text-cyan-300"

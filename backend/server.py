@@ -8,16 +8,19 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ipaddress
 import json
 import logging
 import os
 import re
 import shutil
+import socket
 import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any, List, Optional
+from urllib.parse import urlparse
 
 import httpx
 from bson import ObjectId
@@ -218,7 +221,125 @@ Rules:
 """
 
 
-# -------------------- Media helpers --------------------
+# -------------------- SSRF guard --------------------
+# Hosts we allow for video downloads via yt-dlp (SEC-001).
+VIDEO_HOST_ALLOWLIST = {
+    "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+    "youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com",
+    "instagram.com", "www.instagram.com",
+    "tiktok.com", "www.tiktok.com", "vm.tiktok.com",
+}
+
+# Bounds for user-supplied media (SEC-004).
+MAX_IMAGE_DOWNLOAD_BYTES = 50 * 1024 * 1024   # 50 MB streamed download cap
+MAX_BASE64_INPUT_CHARS = 90 * 1024 * 1024      # ~65 MB decoded (base64 = ~1.33x)
+MAX_DECODED_UPLOAD_BYTES = 65 * 1024 * 1024
+MAX_HTTP_REDIRECTS = 3
+
+# Regex to redact possible query-string secrets in log messages (SEC-002).
+_SECRET_QS_RE = re.compile(
+    r"((?:api_key|apikey|key|token|access_token|secret)=)[^&\s\"'<>]+",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_log(msg: str) -> str:
+    """Redact api-key style values from log strings."""
+    return _SECRET_QS_RE.sub(r"\1[REDACTED]", str(msg))[:400]
+
+
+def _ip_is_public(ip_str: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return not (
+        ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast
+        or ip.is_reserved or ip.is_unspecified
+    )
+
+
+def _validate_public_url(url: str, *, allow_hosts: Optional[set] = None) -> str:
+    """Parse url, enforce http(s), resolve host, reject non-public IPs.
+
+    Returns the (possibly normalized) URL. Raises HTTPException(400) on rejection.
+    """
+    try:
+        parsed = urlparse(url)
+    except ValueError as e:
+        raise HTTPException(400, f"Invalid URL: {e}")
+
+    if parsed.scheme not in ("http", "https"):
+        raise HTTPException(400, "Only http/https URLs are allowed")
+
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise HTTPException(400, "URL must include a hostname")
+
+    if allow_hosts is not None:
+        # Exact match or subdomain of any allowed host
+        allowed = any(host == h or host.endswith("." + h) for h in allow_hosts)
+        if not allowed:
+            raise HTTPException(400, f"Host not allowed for this input type: {host}")
+
+    # Resolve host and reject any non-public IPs
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror as e:
+        raise HTTPException(400, f"Could not resolve host: {host} ({e})")
+
+    for info in infos:
+        sockaddr = info[4]
+        ip_str = sockaddr[0]
+        if not _ip_is_public(ip_str):
+            raise HTTPException(400, f"URL host resolves to non-public address ({ip_str}) — refusing to fetch")
+
+    return url
+
+
+async def _validate_public_url_async(url: str, *, allow_hosts: Optional[set] = None) -> str:
+    return await asyncio.to_thread(_validate_public_url, url, allow_hosts=allow_hosts)
+
+
+async def _safe_fetch_bytes(url: str, *, timeout: float = 30.0, max_bytes: int = MAX_IMAGE_DOWNLOAD_BYTES) -> tuple[bytes, str]:
+    """Fetch a URL with manual redirect handling, re-validating each hop, streaming with a byte cap.
+
+    Returns (content_bytes, final_content_type).
+    """
+    current = await _validate_public_url_async(url)
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        for _ in range(MAX_HTTP_REDIRECTS + 1):
+            async with client.stream("GET", current) as resp:
+                if 300 <= resp.status_code < 400 and "location" in resp.headers:
+                    next_url = str(resp.headers["location"])
+                    # Resolve relative redirects
+                    if next_url.startswith("/"):
+                        parsed = urlparse(current)
+                        next_url = f"{parsed.scheme}://{parsed.netloc}{next_url}"
+                    current = await _validate_public_url_async(next_url)
+                    continue
+
+                if resp.status_code != 200:
+                    raise HTTPException(400, f"Failed to fetch: HTTP {resp.status_code}")
+
+                # Enforce Content-Length up front if provided
+                cl = resp.headers.get("content-length")
+                if cl and cl.isdigit() and int(cl) > max_bytes:
+                    raise HTTPException(400, f"Remote resource too large ({cl} bytes)")
+
+                chunks: List[bytes] = []
+                total = 0
+                async for chunk in resp.aiter_bytes():
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise HTTPException(400, f"Remote resource exceeds size cap ({max_bytes} bytes)")
+                    chunks.append(chunk)
+                return b"".join(chunks), (resp.headers.get("content-type", "") or "").lower()
+
+    raise HTTPException(400, "Too many redirects")
+
+
+
 def _is_video_url(url: str) -> bool:
     lower = url.lower()
     if any(x in lower for x in ["youtube.com/", "youtu.be/", "youtube.com/shorts", "instagram.com/reel", "instagram.com/reels", "instagram.com/p/", "tiktok.com/"]):
@@ -232,9 +353,19 @@ def _is_image_url(url: str) -> bool:
 
 
 async def _download_url_to_tmp(url: str) -> tuple[Path, str]:
-    """Return (local_path, media_kind='image'|'video')."""
+    """Return (local_path, media_kind='image'|'video').
+
+    All outbound fetches go through _validate_public_url* (SEC-001):
+      * scheme must be http/https
+      * host must resolve to a public IP (blocks localhost, 169.254.169.254,
+        RFC1918, link-local, etc.)
+      * video URLs must additionally match VIDEO_HOST_ALLOWLIST
+    """
     tmpdir = Path(tempfile.mkdtemp(prefix="scraper_"))
     if _is_video_url(url):
+        # Enforce hostname allowlist AND public IP resolution for video URLs.
+        await _validate_public_url_async(url, allow_hosts=VIDEO_HOST_ALLOWLIST)
+
         # Use yt-dlp as a library (avoid PATH issues under supervisor)
         import yt_dlp
         out_tmpl = str(tmpdir / "media.%(ext)s")
@@ -255,38 +386,31 @@ async def _download_url_to_tmp(url: str) -> tuple[Path, str]:
         try:
             await asyncio.to_thread(_run)
         except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Failed to download video: {str(e)[:400]}")
+            raise HTTPException(status_code=400, detail=f"Failed to download video: {_sanitize_log(str(e))}")
 
         files = [p for p in tmpdir.iterdir() if p.is_file()]
         if not files:
             raise HTTPException(status_code=400, detail="No file downloaded from URL")
-        # Prefer the largest media file
         files.sort(key=lambda p: p.stat().st_size, reverse=True)
         return files[0], "video"
+
+    # Image path — validate + fetch with per-hop revalidation, size-capped stream.
+    content, content_type = await _safe_fetch_bytes(url, timeout=30.0, max_bytes=MAX_IMAGE_DOWNLOAD_BYTES)
+    if "video" in content_type:
+        ext = ".mp4"
+        kind = "video"
+    elif "image" in content_type:
+        ext = ".jpg" if "jpeg" in content_type or "jpg" in content_type else ".png"
+        kind = "image"
+    elif _is_image_url(url):
+        ext = ".jpg"
+        kind = "image"
     else:
-        # Assume image
-        async with httpx.AsyncClient(timeout=30) as client:
-            r = await client.get(url, follow_redirects=True)
-            if r.status_code != 200:
-                raise HTTPException(status_code=400, detail=f"Failed to fetch image: HTTP {r.status_code}")
-            content_type = r.headers.get("content-type", "").lower()
-            if "video" in content_type:
-                ext = ".mp4"
-                kind = "video"
-            elif "image" in content_type:
-                ext = ".jpg" if "jpeg" in content_type or "jpg" in content_type else ".png"
-                kind = "image"
-            else:
-                # fallback by url
-                if _is_image_url(url):
-                    ext = ".jpg"
-                    kind = "image"
-                else:
-                    ext = ".bin"
-                    kind = "image"
-            path = tmpdir / f"media{ext}"
-            path.write_bytes(r.content)
-            return path, kind
+        ext = ".bin"
+        kind = "image"
+    path = tmpdir / f"media{ext}"
+    path.write_bytes(content)
+    return path, kind
 
 
 def _extract_frames(path: Path, kind: str, max_frames: int) -> List[bytes]:
@@ -439,7 +563,7 @@ async def _search_products(product: Product, region: str, provider: str, api_key
             return global_links[:5], "matched_global"
         return [], "not_found"
     except Exception as e:
-        logger.warning("live search failed: %s — falling back to mock", e)
+        logger.warning("live search failed: %s — falling back to mock", _sanitize_log(e))
         return _mock_search(product, q, region_sites, region)
 
 
@@ -631,7 +755,16 @@ async def _resolve_media(req: "AnalysisRequest") -> tuple[Path, str, Path, str, 
         path, kind = await _download_url_to_tmp(req.url)
         return path, kind, path.parent, req.url, "url"
 
-    raw = base64.b64decode(req.file_b64)
+    # Server-side size cap for base64 uploads (SEC-004)
+    if len(req.file_b64) > MAX_BASE64_INPUT_CHARS:
+        raise HTTPException(413, f"Uploaded file too large (base64 length {len(req.file_b64)} > {MAX_BASE64_INPUT_CHARS})")
+    try:
+        raw = base64.b64decode(req.file_b64, validate=False)
+    except Exception as e:
+        raise HTTPException(400, f"Invalid base64 payload: {e}")
+    if len(raw) > MAX_DECODED_UPLOAD_BYTES:
+        raise HTTPException(413, f"Uploaded file too large (decoded {len(raw)} bytes)")
+
     mime = (req.mime_type or "").lower()
     if mime.startswith("video/"):
         kind, ext = "video", ".mp4"
@@ -816,7 +949,8 @@ app.include_router(api)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
+    # No cookie/credential auth — safe to allow any origin without credentials.
+    allow_credentials=False,
     allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
     allow_methods=["*"],
     allow_headers=["*"],
