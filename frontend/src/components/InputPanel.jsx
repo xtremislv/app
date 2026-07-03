@@ -23,6 +23,17 @@ const PROVIDERS = [
   { key: "tavily", label: "Tavily", tid: TID.providerTavily },
 ];
 
+const BYTES_PER_KB = 1024;
+const MAX_UPLOAD_MB = 60;
+const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * BYTES_PER_KB * BYTES_PER_KB;
+
+const KEY_STATUS_FLAG = {
+  mock: null,
+  serpapi: "serpapi_set",
+  serper: "serper_set",
+  tavily: "tavily_set",
+};
+
 export default function InputPanel({ config, setConfig, running, onSubmit, keyStatus }) {
   const [url, setUrl] = useState("");
   const [file, setFile] = useState(null);
@@ -31,8 +42,11 @@ export default function InputPanel({ config, setConfig, running, onSubmit, keySt
 
   const setC = (patch) => setConfig((c) => ({ ...c, ...patch }));
 
-  const providerHasKey = (p) =>
-    p === "mock" ? true : p === "serpapi" ? keyStatus.serpapi_set : p === "serper" ? keyStatus.serper_set : keyStatus.tavily_set;
+  const providerHasKey = (p) => {
+    if (p === "mock") return true;
+    const flag = KEY_STATUS_FLAG[p];
+    return flag ? !!keyStatus[flag] : false;
+  };
 
   const submitUrl = () => {
     if (!url.trim()) {
@@ -47,8 +61,8 @@ export default function InputPanel({ config, setConfig, running, onSubmit, keySt
       toast.error("Choose a file first");
       return;
     }
-    if (file.size > 60 * 1024 * 1024) {
-      toast.error("File too large", { description: "Max 60MB" });
+    if (file.size > MAX_UPLOAD_BYTES) {
+      toast.error("File too large", { description: `Max ${MAX_UPLOAD_MB}MB` });
       return;
     }
     const b64 = await fileToBase64(file);

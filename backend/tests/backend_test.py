@@ -133,7 +133,8 @@ class TestAnalyzeImageURL:
             assert p["match_status"] in {"matched_region", "matched_global", "not_found", "below_threshold"}
             if p["match_status"] == "matched_region" and p["links"]:
                 assert any(s in p["links"][0]["source"] for s in ["amazon.in", "flipkart", "myntra", "ajio", "nykaa"])
-        TestAnalyzeImageURL.ids.append(d.get("id") or d.get("_id"))
+        assert "id" in d and d["id"], "Response must expose 'id' (not '_id') per iteration 1 fix"
+        TestAnalyzeImageURL.ids.append(d["id"])
 
     def test_claude_image_url(self, api_client):
         payload = {

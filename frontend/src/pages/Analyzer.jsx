@@ -8,6 +8,8 @@ import HistoryPanel from "@/components/HistoryPanel";
 import { analyze, detectRegion, listAnalyses, getAnalysis, getKeySettings } from "@/lib/api";
 import { TID } from "@/lib/testIds";
 
+const TOAST_DESC_MAX_LEN = 160;
+
 const DEFAULTS = {
   model_key: "gemini-3-flash-preview",
   region: "IN",
@@ -29,9 +31,8 @@ export default function Analyzer() {
     try {
       const h = await listAnalyses();
       setHistory(h);
-    } catch (e) {
-      // ignore
-      void e;
+    } catch (err) {
+      console.warn("Failed to refresh history:", err);
     }
   }, []);
 
@@ -39,7 +40,9 @@ export default function Analyzer() {
     try {
       const s = await getKeySettings();
       setKeyStatus(s);
-    } catch {}
+    } catch (err) {
+      console.warn("Failed to refresh key settings:", err);
+    }
   }, []);
 
   useEffect(() => {
@@ -64,7 +67,7 @@ export default function Analyzer() {
     } catch (e) {
       const msg = e?.response?.data?.detail || e.message || "Analysis failed";
       setError(String(msg));
-      toast.error("Analysis failed", { description: String(msg).slice(0, 160) });
+      toast.error("Analysis failed", { description: String(msg).slice(0, TOAST_DESC_MAX_LEN) });
     } finally {
       setRunning(false);
     }

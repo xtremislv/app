@@ -1,11 +1,13 @@
 import axios from "axios";
 
+const API_TIMEOUT_MS = 3 * 60 * 1000; // 3 minutes — vision + optional video download can take a while
+
 const BACKEND = process.env.REACT_APP_BACKEND_URL;
 export const API = `${BACKEND}/api`;
 
 export const api = axios.create({
   baseURL: API,
-  timeout: 180000,
+  timeout: API_TIMEOUT_MS,
   headers: { "Content-Type": "application/json" },
 });
 

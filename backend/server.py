@@ -612,6 +612,124 @@ async def set_settings_key(body: SetKeyBody):
 
 
 # -------------------- Analyze --------------------
+# -------------------- Analyze pipeline helpers --------------------
+MAX_FRAMES_TO_MODEL = 6
+MAX_PRODUCTS = 8
+MAX_SITES = 6
+MAX_STEPS = 20
+MAX_TAGS = 10
+MAX_NAME_LEN = 120
+MAX_DESC_LEN = 400
+MAX_TITLE_LEN = 200
+MAX_STEP_LEN = 500
+MAX_KEYWORDS_LEN = 180
+
+
+async def _resolve_media(req: "AnalysisRequest") -> tuple[Path, str, Path, str, str]:
+    """Materialize the input into a local file. Returns (path, kind, tmp_dir, source_ref, source_type)."""
+    if req.url:
+        path, kind = await _download_url_to_tmp(req.url)
+        return path, kind, path.parent, req.url, "url"
+
+    raw = base64.b64decode(req.file_b64)
+    mime = (req.mime_type or "").lower()
+    if mime.startswith("video/"):
+        kind, ext = "video", ".mp4"
+    elif mime.startswith("image/"):
+        kind = "image"
+        if "jpeg" in mime or "jpg" in mime:
+            ext = ".jpg"
+        elif "png" in mime:
+            ext = ".png"
+        else:
+            ext = ".webp"
+    else:
+        raise HTTPException(400, f"Unsupported mime_type: {mime}")
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="scraper_"))
+    path = tmp_dir / f"upload{ext}"
+    path.write_bytes(raw)
+    return path, kind, tmp_dir, "uploaded-file", "upload"
+
+
+def _clamp_conf(v: Any) -> float:
+    try:
+        return max(0.0, min(1.0, float(v or 0)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _resolve_search_key(provider: str, req_key: Optional[str], settings_doc: dict) -> Optional[str]:
+    if provider == "mock":
+        return None
+    return req_key or settings_doc.get(f"{provider}_key")
+
+
+async def _build_products(products_raw: list, req: "AnalysisRequest", api_key: Optional[str]) -> List[Product]:
+    out: List[Product] = []
+    for p in products_raw[:MAX_PRODUCTS]:
+        prod = Product(
+            name=str(p.get("name") or "").strip()[:MAX_NAME_LEN],
+            description=str(p.get("description") or "")[:MAX_DESC_LEN],
+            brand=(p.get("brand") or None),
+            category=(p.get("category") or None),
+            search_keywords=str(p.get("search_keywords") or p.get("name") or "").strip()[:MAX_KEYWORDS_LEN],
+            confidence=_clamp_conf(p.get("confidence")),
+        )
+        if not prod.name:
+            continue
+        if prod.confidence < req.confidence_threshold:
+            prod.match_status = "below_threshold"
+            out.append(prod)
+            continue
+        links, status = await _search_products(prod, req.region, req.search_provider, api_key)
+        prod.links = links
+        prod.match_status = status
+        out.append(prod)
+    return out
+
+
+def _build_recipe(recipe_raw: Any) -> Optional[Recipe]:
+    if not isinstance(recipe_raw, dict):
+        return None
+    try:
+        ingredients = []
+        for item in (recipe_raw.get("ingredients") or []):
+            if isinstance(item, dict):
+                ingredients.append(RecipeIngredient(**item))
+            else:
+                ingredients.append(RecipeIngredient(name=str(item)))
+        return Recipe(
+            title=str(recipe_raw.get("title") or "Untitled Recipe")[:MAX_TITLE_LEN],
+            cuisine=(recipe_raw.get("cuisine") or None),
+            servings=(recipe_raw.get("servings") or None),
+            prep_time=(recipe_raw.get("prep_time") or None),
+            cook_time=(recipe_raw.get("cook_time") or None),
+            ingredients=ingredients,
+            steps=[str(s)[:MAX_STEP_LEN] for s in (recipe_raw.get("steps") or [])][:MAX_STEPS],
+            tags=[str(t) for t in (recipe_raw.get("tags") or [])][:MAX_TAGS],
+        )
+    except Exception as e:  # noqa: BLE001 — never surface parse hiccups to caller
+        logger.warning("recipe parse failed: %s", e)
+        return None
+
+
+def _build_sites(sites_raw: list) -> List[SiteSoftware]:
+    out: List[SiteSoftware] = []
+    for s in sites_raw[:MAX_SITES]:
+        name = str(s.get("name") or "").strip()
+        if not name:
+            continue
+        out.append(SiteSoftware(
+            name=name[:MAX_NAME_LEN],
+            kind=str(s.get("kind") or "website"),
+            description=str(s.get("description") or "")[:MAX_DESC_LEN],
+            confidence=_clamp_conf(s.get("confidence")),
+            search_url=_site_search_url(name),
+        ))
+    return out
+
+
 @api.post("/analyze", response_model=Analysis, response_model_by_alias=False)
 async def analyze(req: AnalysisRequest):
     if not req.url and not req.file_b64:
@@ -619,115 +737,21 @@ async def analyze(req: AnalysisRequest):
 
     tmp_dir_holder: Optional[Path] = None
     try:
-        # 1. Materialize media
-        if req.url:
-            path, kind = await _download_url_to_tmp(req.url)
-            tmp_dir_holder = path.parent
-            source_ref = req.url
-            source_type = "url"
-        else:
-            raw = base64.b64decode(req.file_b64)
-            mime = (req.mime_type or "").lower()
-            if mime.startswith("video/"):
-                kind = "video"
-                ext = ".mp4"
-            elif mime.startswith("image/"):
-                kind = "image"
-                ext = ".jpg" if "jpeg" in mime or "jpg" in mime else (".png" if "png" in mime else ".webp")
-            else:
-                raise HTTPException(400, f"Unsupported mime_type: {mime}")
-            tmp_dir_holder = Path(tempfile.mkdtemp(prefix="scraper_"))
-            path = tmp_dir_holder / f"upload{ext}"
-            path.write_bytes(raw)
-            source_ref = "uploaded-file"
-            source_type = "upload"
+        path, kind, tmp_dir_holder, source_ref, source_type = await _resolve_media(req)
 
-        # 2. Extract frames
         frames = _extract_frames(path, kind, req.max_frames)
         if not frames:
             raise HTTPException(422, "Could not extract any frames from the media")
 
-        # 3. Vision call
-        # Cap frames sent to model to avoid oversized payloads
-        frames_to_send = frames[: min(len(frames), 6)]
-        parsed = await _vision_extract(frames_to_send, req.model_key)
+        parsed = await _vision_extract(frames[:MAX_FRAMES_TO_MODEL], req.model_key)
 
-        products_raw = parsed.get("products") or []
-        recipe_raw = parsed.get("recipe")
-        sites_raw = parsed.get("sites_software") or []
+        settings_doc = await _settings_doc()
+        api_key = _resolve_search_key(req.search_provider, req.search_api_key, settings_doc)
 
-        # 4. Build products & search
-        products: List[Product] = []
-        # Resolve search key
-        settings = await _settings_doc()
-        provider = req.search_provider
-        if provider == "mock":
-            api_key = None
-        else:
-            api_key = req.search_api_key or settings.get(f"{provider}_key")
-
-        for p in products_raw[:8]:
-            try:
-                conf = float(p.get("confidence") or 0)
-            except Exception:
-                conf = 0.0
-            prod = Product(
-                name=str(p.get("name") or "").strip()[:120],
-                description=str(p.get("description") or "")[:400],
-                brand=(p.get("brand") or None),
-                category=(p.get("category") or None),
-                search_keywords=str(p.get("search_keywords") or p.get("name") or "").strip()[:180],
-                confidence=max(0.0, min(1.0, conf)),
-            )
-            if not prod.name:
-                continue
-            if prod.confidence < req.confidence_threshold:
-                prod.match_status = "below_threshold"
-                products.append(prod)
-                continue
-            links, status = await _search_products(prod, req.region, provider, api_key)
-            prod.links = links
-            prod.match_status = status
-            products.append(prod)
-
-        # 5. Recipe
-        recipe: Optional[Recipe] = None
-        if isinstance(recipe_raw, dict):
-            try:
-                ing = [RecipeIngredient(**i) if isinstance(i, dict) else RecipeIngredient(name=str(i)) for i in (recipe_raw.get("ingredients") or [])]
-                recipe = Recipe(
-                    title=str(recipe_raw.get("title") or "Untitled Recipe")[:200],
-                    cuisine=(recipe_raw.get("cuisine") or None),
-                    servings=(recipe_raw.get("servings") or None),
-                    prep_time=(recipe_raw.get("prep_time") or None),
-                    cook_time=(recipe_raw.get("cook_time") or None),
-                    ingredients=ing,
-                    steps=[str(s)[:500] for s in (recipe_raw.get("steps") or [])][:20],
-                    tags=[str(t) for t in (recipe_raw.get("tags") or [])][:10],
-                )
-            except Exception as e:
-                logger.warning("recipe parse failed: %s", e)
-
-        # 6. Sites/software
-        sites: List[SiteSoftware] = []
-        for s in sites_raw[:6]:
-            try:
-                conf = float(s.get("confidence") or 0)
-            except Exception:
-                conf = 0.0
-            name = str(s.get("name") or "").strip()
-            if not name:
-                continue
-            sites.append(SiteSoftware(
-                name=name[:120],
-                kind=str(s.get("kind") or "website"),
-                description=str(s.get("description") or "")[:400],
-                confidence=max(0.0, min(1.0, conf)),
-                search_url=_site_search_url(name),
-            ))
-
-        # 7. Thumbnails (up to 6 small)
-        thumbs = [_thumbnail_b64(fr) for fr in frames[:6]]
+        products = await _build_products(parsed.get("products") or [], req, api_key)
+        recipe = _build_recipe(parsed.get("recipe"))
+        sites = _build_sites(parsed.get("sites_software") or [])
+        thumbs = [_thumbnail_b64(fr) for fr in frames[:MAX_FRAMES_TO_MODEL]]
 
         analysis = Analysis(
             source_type=source_type,
@@ -745,8 +769,7 @@ async def analyze(req: AnalysisRequest):
             status="done",
         )
 
-        doc = analysis.to_mongo()
-        await db.analyses.insert_one(doc)
+        await db.analyses.insert_one(analysis.to_mongo())
         return analysis
     finally:
         if tmp_dir_holder and tmp_dir_holder.exists():

@@ -1,6 +1,15 @@
 import { ShoppingBag, ChefHat, Globe, ExternalLink, ImageIcon, Sparkles } from "lucide-react";
 import { TID } from "@/lib/testIds";
 
+const CONFIDENCE_HIGH = 85;
+const CONFIDENCE_MEDIUM = 65;
+
+function confidenceColor(pct) {
+  if (pct >= CONFIDENCE_HIGH) return "bg-emerald-500";
+  if (pct >= CONFIDENCE_MEDIUM) return "bg-cyan-500";
+  return "bg-amber-500";
+}
+
 function StatusBadge({ status }) {
   const map = {
     matched_region: { text: "MATCHED · REGION", cls: "text-emerald-400 border-emerald-500/40 bg-emerald-950/30" },
@@ -19,7 +28,7 @@ function StatusBadge({ status }) {
 
 function ConfidenceBar({ value }) {
   const pct = Math.round((value || 0) * 100);
-  const color = pct >= 85 ? "bg-emerald-500" : pct >= 65 ? "bg-cyan-500" : "bg-amber-500";
+  const color = confidenceColor(pct);
   return (
     <div className="flex items-center gap-2">
       <div className="flex-1 h-1 bg-zinc-800">
@@ -120,10 +129,10 @@ function RecipeCol({ recipe }) {
             <div className="mt-4">
               <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-500 mb-2">Ingredients</div>
               <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-xs">
-                {recipe.ingredients.map((i, k) => (
-                  <div key={k} className="border-l-2 border-cyan-500/40 pl-2 py-0.5 text-zinc-300">
-                    {i.quantity && <span className="font-mono text-cyan-400 mr-1">{i.quantity}</span>}
-                    {i.name}
+                {recipe.ingredients.map((ing, k) => (
+                  <div key={`${ing.name}-${k}`} className="border-l-2 border-cyan-500/40 pl-2 py-0.5 text-zinc-300">
+                    {ing.quantity && <span className="font-mono text-cyan-400 mr-1">{ing.quantity}</span>}
+                    {ing.name}
                   </div>
                 ))}
               </div>
@@ -135,7 +144,7 @@ function RecipeCol({ recipe }) {
               <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-500 mb-2">Steps</div>
               <ol className="space-y-2">
                 {recipe.steps.map((s, k) => (
-                  <li key={k} className="border-l border-zinc-800 pl-3 py-1 text-xs text-zinc-300">
+                  <li key={`step-${k}`} className="border-l border-zinc-800 pl-3 py-1 text-xs text-zinc-300">
                     <span className="font-mono text-cyan-400 mr-2">{String(k + 1).padStart(2, "0")}</span>
                     {s}
                   </li>
@@ -170,7 +179,7 @@ function SitesCol({ sites }) {
       ) : (
         <ul className="space-y-2">
           {sites.map((s, i) => (
-            <li key={i} data-testid={TID.siteItem} className="border border-zinc-800 p-3 bg-zinc-950">
+            <li key={`${s.name}-${i}`} data-testid={TID.siteItem} className="border border-zinc-800 p-3 bg-zinc-950">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-zinc-100 truncate">{s.name}</div>
@@ -236,7 +245,7 @@ export default function ResultsPanel({ result, running }) {
         <div className="flex gap-1 p-3 border-b border-zinc-800 overflow-x-auto bg-zinc-950">
           {result.frames_thumbnails.map((t, i) => (
             <img
-              key={i}
+              key={`frame-${i}`}
               data-testid={TID.frameThumb}
               src={t}
               alt={`Frame ${i}`}

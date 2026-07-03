@@ -1,0 +1,20 @@
+{
+  "summary": "Iteration 2 regression test after refactor of /api/analyze into helpers (_resolve_media, _resolve_search_key, _build_products, _build_recipe, _build_sites) + frontend constants extraction. Backend: 13/13 pytest passing (health, region, settings CRUD, analyze Gemini + Claude via URL & base64, validation, threshold, region priority, analyses list/get/delete). Response now correctly returns 'id' (not '_id') — explicitly asserted this iteration. Frontend: full flow verified via Playwright — app loads, all controls present, confidence defaults to 75%, URL analysis returned 4 products with region-priority links + frames thumbnail + recipe/sites panels, model switch (Gemini↔Claude) works and header metadata reflects the change (screenshot shows 'MODEL: GEMINI 3 FLASH'), region dropdown opens with IN/US/UK/GLOBAL options, provider tile SerpAPI shows warning when key not set, Settings dialog opens, saving SerpAPI key shows 'serpapi key saved' toast and removes the warning on the tile, clearing key restores warning, 18 history items rendered and clickable. Behavior identical to iteration 1 — refactor introduced no regressions.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/backend_test.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Refactor is clean — helpers have single responsibility, main analyze() reads linearly.",
+    "server.py L664 precedence note from iteration 1 still applies if not addressed: `req.search_api_key or settings.get(...) if provider != 'mock' else None` — recommend wrapping in explicit parentheses.",
+    "Frontend constants (CONFIDENCE_HIGH/MEDIUM, MAX_UPLOAD_BYTES, API_TIMEOUT_MS, KEY_STATUS_FLAG, TOAST_DESC_MAX_LEN) extracted properly and referenced — good DRY win.",
+    "ResultsPanel now uses composite keys (name-idx) — resolves React key-collision risk when list items share names."
+  ],
+  "updated_files": ["/app/backend/tests/backend_test.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Additional analyses (~6) added to history via URL + upload flows during regression run; retained.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend tests: pytest /app/backend/tests/backend_test.py -v (13 tests, ~22s). Now explicitly asserts 'id' in POST /api/analyze response. Mock provider returns region-specific URLs (amazon.in/flipkart/myntra for IN; amazon.com/walmart/target/bestbuy for US). YouTube URL downloads blocked from cloud IP — do NOT flag as bug.",
+  "test_credentials": "N/A (no auth)"
+}
