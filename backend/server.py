@@ -612,7 +612,7 @@ async def set_settings_key(body: SetKeyBody):
 
 
 # -------------------- Analyze --------------------
-@api.post("/analyze", response_model=Analysis)
+@api.post("/analyze", response_model=Analysis, response_model_by_alias=False)
 async def analyze(req: AnalysisRequest):
     if not req.url and not req.file_b64:
         raise HTTPException(400, "Provide either 'url' or 'file_b64' (with mime_type)")
@@ -661,7 +661,10 @@ async def analyze(req: AnalysisRequest):
         # Resolve search key
         settings = await _settings_doc()
         provider = req.search_provider
-        api_key = req.search_api_key or settings.get(f"{provider}_key") if provider != "mock" else None
+        if provider == "mock":
+            api_key = None
+        else:
+            api_key = req.search_api_key or settings.get(f"{provider}_key")
 
         for p in products_raw[:8]:
             try:
