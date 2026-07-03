@@ -1,0 +1,112 @@
+{
+  "project_context": {
+    "domain": "Content Intelligence & Analytics Utility",
+    "theme": "Dark",
+    "archetype": "Archetype 4 (Swiss & High-Contrast) - Dark Mode variant",
+    "vibe": "Technical Lab / Scanner / Analyzer - Objective, functional, high-density, sharp edges"
+  },
+  "color_system": {
+    "background": {
+      "base": "bg-zinc-950",
+      "surface": "bg-zinc-900",
+      "surface_hover": "bg-zinc-800"
+    },
+    "text": {
+      "primary": "text-zinc-50",
+      "secondary": "text-zinc-400",
+      "accent": "text-cyan-400"
+    },
+    "borders": {
+      "default": "border-zinc-800",
+      "focus": "border-cyan-500",
+      "grid": "border-zinc-800/50"
+    },
+    "accents": {
+      "primary": "cyan-500",
+      "warning": "amber-500",
+      "success": "emerald-500",
+      "brand": "rose-500"
+    }
+  },
+  "typography": {
+    "fonts": {
+      "heading": "Chivo, sans-serif",
+      "body": "IBM Plex Sans, sans-serif",
+      "mono": "JetBrains Mono, monospace"
+    },
+    "scales": {
+      "h1": "text-3xl sm:text-4xl tracking-tighter font-black uppercase text-zinc-50",
+      "h2": "text-xl sm:text-2xl tracking-tight font-bold text-zinc-100",
+      "h3": "text-lg sm:text-xl tracking-tight font-semibold text-zinc-100",
+      "body": "text-sm leading-relaxed text-zinc-300",
+      "overline": "text-[10px] tracking-[0.2em] font-mono uppercase text-zinc-500",
+      "data": "text-sm font-mono text-cyan-400"
+    }
+  },
+  "layout": {
+    "strategy": "The Control Room Grid",
+    "spacing": "Dense, compact padding (p-4, p-6). Gap-4 or gap-[1px] for grid borders.",
+    "structure": {
+      "main": "grid grid-cols-1 lg:grid-cols-12 gap-0 border-collapse border border-zinc-800",
+      "sidebar": "col-span-1 lg:col-span-3 border-r border-zinc-800 bg-zinc-950",
+      "content": "col-span-1 lg:col-span-9 grid grid-cols-1 lg:grid-cols-3 gap-0"
+    },
+    "panels": {
+      "video_preview": "col-span-full border-b border-zinc-800 p-6 bg-black relative",
+      "timeline": "col-span-full flex overflow-x-auto gap-2 p-4 border-b border-zinc-800 bg-zinc-900/50",
+      "products_panel": "col-span-1 border-r border-zinc-800 p-6",
+      "recipes_panel": "col-span-1 border-r border-zinc-800 p-6",
+      "sites_panel": "col-span-1 p-6"
+    }
+  },
+  "components": {
+    "cards": "rounded-none border border-zinc-800 bg-zinc-950 p-4 shadow-none",
+    "buttons": {
+      "primary": "rounded-none bg-zinc-50 text-zinc-950 hover:bg-zinc-200 font-semibold px-4 py-2 transition-colors",
+      "secondary": "rounded-none border border-zinc-700 bg-transparent text-zinc-300 hover:border-zinc-400 hover:text-zinc-50 px-4 py-2 transition-colors",
+      "danger_action": "rounded-none bg-rose-600 text-white hover:bg-rose-700"
+    },
+    "inputs": "rounded-none border border-zinc-800 bg-zinc-950 text-zinc-100 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 font-mono text-sm px-3 py-2",
+    "sliders": "appearance-none bg-zinc-800 h-1 rounded-none [&::-webkit-slider-thumb]:rounded-none [&::-webkit-slider-thumb]:bg-cyan-500 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-4",
+    "tabs": "flex border-b border-zinc-800; active tab gets border-b-2 border-cyan-500 text-zinc-50 bg-zinc-900; inactive gets text-zinc-500 hover:text-zinc-300",
+    "badges": "rounded-none border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-mono text-zinc-300",
+    "progress": "h-1 bg-zinc-800 rounded-none overflow-hidden; indicator bg-cyan-500"
+  },
+  "interactions_and_motion": {
+    "hover": "Instantaneous color shifts (duration-150 ease-in-out). Subtly lighter backgrounds on hover for interactive rows.",
+    "loader": "Tracing beam border around the active analysis area, or a terminal-style ASCII spinner [ / - \\ | ] with monospace 'ANALYZING FRAMES...' text.",
+    "focus": "High contrast 2px outline in cyan-500 offset by 2px (bg-zinc-950)."
+  },
+  "media_and_icons": {
+    "library": "Phosphor Icons (@phosphor-icons/react)",
+    "style": "Regular or Bold weight, sharp geometry to match the brutalist tech feel.",
+    "images": [
+      {
+        "category": "video_frame_placeholder",
+        "url": "https://images.unsplash.com/photo-1611727940880-e8cdf6c8ce95?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA3MDR8MHwxfHNlYXJjaHwxfHxjaW5lbWF0aWMlMjBjb29raW5nJTIwdmlkZW8lMjBzY3JlZW5zaG90fGVufDB8fHx8MTc4MzA2NzcwMnww&ixlib=rb-4.1.0&q=85",
+        "description": "Cinematic cooking video screenshot for recipe analysis preview"
+      },
+      {
+        "category": "product_placeholder",
+        "url": "https://images.unsplash.com/photo-1565452344518-47faca79dc69?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2ODl8MHwxfHNlYXJjaHwxfHxtb2Rlcm4lMjBjb2ZmZWUlMjBtYWNoaW5lJTIwd2hpdGUlMjBiYWNrZ3JvdW5kfGVufDB8fHx8MTc4MzA2NzcwMnww&ixlib=rb-4.1.0&q=85",
+        "description": "White and black coffeemaker for product panel"
+      }
+    ]
+  },
+  "specific_features_guidelines": {
+    "upload_zone": "Dashed 1px border-zinc-700, bg-zinc-900/50. Hover: border-cyan-500 bg-cyan-950/20. Monospace instructions.",
+    "product_item": "Flex row. 48x48 object-cover image (sharp corners). Title in IBM Plex Sans. Confidence score (e.g., 89%) in JetBrains Mono cyan-400. Region flag/icon beside.",
+    "recipe_view": "Ingredients as a dense 2-column grid. Steps as border-l border-zinc-800 pl-4 py-2. Step numbers in monospace.",
+    "settings_panel": "Segmented controls for Model (Gemini/Claude) using sharp tabs. Input fields for API keys (SerpAPI, Serper, Tavily) hidden by default with 'reveal' eye icon.",
+    "testing_ids": "Every interactive element MUST have data-testid attributes (e.g., data-testid='upload-dropzone', data-testid='model-selector-gemini')."
+  },
+  "instructions_to_main_agent": [
+    "MUST use pure React/Tailwind for the main layout grid to achieve the 'Control Room' 1px border-collapse effect. Do not use generic Shadcn Cards for main panels.",
+    "MUST apply 'rounded-none' to all Shadcn components (Inputs, Selects, Buttons) to enforce the sharp, technical aesthetic.",
+    "MUST use JetBrains Mono for all numeric data (confidence scores, thresholds, timestamps, frame counts).",
+    "MUST ensure text contrast meets APCA/WCAG standards against the dark background.",
+    "MUST include data-testid on all buttons, links, form inputs, and key informational wrappers.",
+    "MUST not use gradients or soft shadows; rely on 1px borders and stark color contrasts for hierarchy.",
+    "MUST install required fonts via Google Fonts (Chivo, IBM Plex Sans, JetBrains Mono)."
+  ]
+}
